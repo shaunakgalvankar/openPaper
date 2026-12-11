@@ -1,95 +1,157 @@
-# <div align="center">🎻 PaperOrchestra: A Multi-Agent Framework for Automated AI Research Paper Writing</div>
-<div align="center">Yiwen Song<sup>1</sup>, Yale Song<sup>1</sup>, Tomas Pfister<sup>1</sup>, and Jinsung Yoon<sup>1</sup></div>
-<div align="center"><sup>1</sup>Google Cloud AI Research</div>
-<br><br>
+# 🎻 PaperOrchestra, with any model
 
-PaperOrchestra is a multi-agent framework for automated AI research paper writing. It flexibly transforms unconstrained pre-writing materials (ideas and experimental logs) into submission-ready LaTeX manuscripts, including comprehensive literature synthesis and generated visuals, such as plots and conceptual diagrams.
+Turn your research notes and experiment logs into a LaTeX paper, with **the model you already
+pay for or run yourself**: Claude, GPT, Gemini, Grok, DeepSeek, Qwen, Kimi, GLM, MiniMax,
+OpenRouter, or a local model on Ollama, llama.cpp, vLLM or LM Studio.
 
-Acting like an orchestrated team of specialized agents, it handles outline generation, literature review, section writing, content refinement, and plotting to close the gap between raw research materials and submission ready papers.
+This is a fork of Google Research's
+[PaperOrchestra](https://github.com/google-research/paper-orchestra)
+([paper](https://arxiv.org/abs/2604.05018)), which only works with Gemini. It is not a Google
+product. [CHANGES.md](CHANGES.md) lists what is different.
 
 <div align="center">
   <img src="assets/overview.png" alt="PaperOrchestra Overview" width="90%"/>
 </div>
 
-## Key Features
+## Quick start
 
-- **Multi-Agent Pipeline**: Orchestrates specialized agents (Outline, Literature Review, Section Writing, Content Refinement, Plotting) for end-to-end paper generation.
-- **Comprehensive Literature Synthesis**: Automatically searches, prioritizes, and integrates relevant literature into the manuscript.
-- **Visuals Generation**: Generates plots and supports the inclusion of conceptual diagrams.
-- **LaTeX Automation**: Produces submission-ready LaTeX manuscripts adhering to target conference templates.
-
-## Installation
-
-1.  **Environment Setup**: The project relies on a Conda environment named `paper_orchestra`. You can set up a similar environment with Python 3.11 and install the required dependencies.
-    ```bash
-    conda create -n paper_orchestra python=3.11
-    conda activate paper_orchestra
-    pip install -r requirements.txt
-    ```
-
-2.  **Environment Variables**: Create a `.env` file in the root of the project and add your API keys:
-    ```env
-    # Add keys if you have them, otherwise leave them empty
-    # You need to specify related keys if you want to use the model
-    # For example, if you want to use Gemini models, you need to specify either VERTEX_AI_PROJECT and VERTEX_AI_LOCATION, or GEMINI_API_KEY
-    # If you want to use OpenAI models, you need to specify OPENAI_API_KEY
-    
-    SEMANTIC_SCHOLAR_API_KEY=your_semantic_scholar_api_key
-    OPENAI_API_KEY=your_openai_api_key
-    VERTEX_AI_PROJECT=your_vertex_ai_project
-    VERTEX_AI_LOCATION=your_vertex_ai_location
-    GEMINI_API_KEY=your_gemini_api_key
-
-    # if you want to run demo and send emails to yourself at the end, set these 2 fields as well
-    SMTP_EMAIL=your_email
-    SMTP_PASSWORD=your_password
-    ```
-
-## Dataset
-
-The dataset used for paper generation is **not included** in this code repository. It will be released separately at a later date.
-Once available, you should download the dataset and place it under the `datasets/` directory.
-
-## Usage
-
-You can run the paper generation pipeline using the provided bash script or directly via the Python CLI.
-
-### Using the Bash Script
 ```bash
-./paper_writing_cli.sh
+git clone https://github.com/shaunakgalvankar/paper-orchestra.git
+cd paper-orchestra
+cp .env.example .env
 ```
 
-### Using the Python CLI directly
-```bash
-python paper_writing_cli.py \
-  --raw_materials_dir /path_to_your_raw_materials/ \
-  --latex_template_dir /path_to_your_latex_template/ \
-  --output_dir /path_to_your_output_folder/ \
-  --use_plotting true
+Open `.env` and fill in two lines, your model and its key:
+
+```env
+PAPER_MODEL=anthropic/claude-opus-5-5
+ANTHROPIC_API_KEY=your-key
 ```
 
-### Key Arguments
-*   `--raw_materials_dir`: (Required) Directory containing the raw materials (e.g., idea and experimental log).
-*   `--latex_template_dir`: (Required) Directory containing the LaTeX template (e.g., `templates/cvpr2025`).
-*   `--output_dir`: Directory to output the generated paper. If not specified, an automatic folder with a timestamp is created.
-*   `--use_plotting`: Enable the plotting agent workflow to generate figures from code (Default: `False`).
-*   `--writer_model_name`: LLM for writer and literature agents.
-*   `--reflection_model_name`: LLM for reflection agents.
+Then start it with Docker, which brings its own LaTeX (a download of about 1.6 GB):
 
-### Interactive Demo
+```bash
+docker compose up
+```
 
-We provide an interactive Streamlit demo for the paper generation pipeline. For instructions on how to run and use it, please refer to the [README.md](frontend/README.md) in the `frontend` directory.
+and open <http://localhost:8501>.
 
-## Project Structure
+<details>
+<summary><b>Without Docker</b></summary>
 
-*   `autoraters/`: Contains scripts for automated evaluation.
-*   `methods/`: Core logic for agents and pipeline execution.
-*   `templates/`: LaTeX templates for target conferences, you can add your own template by creating a new subfolder under this directory.
-*   `utils/`: Utility functions for API calls, PDF handling, etc.
+You need Python 3.11 or newer, and LaTeX: `brew install --cask mactex-no-gui` on macOS, or
+`sudo apt install texlive-latex-extra texlive-fonts-recommended texlive-science` on Ubuntu.
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+
+python orchestra.py setup    # choose a provider and save its key
+python orchestra.py ui       # open the web app
+```
+
+</details>
+
+## Choose your model
+
+Write it as `provider/model`. These are a few; [docs/providers.md](docs/providers.md) has all of
+them.
+
+| You have | `PAPER_MODEL` | Key |
+|---|---|---|
+| Claude | `anthropic/claude-opus-5-5` | `ANTHROPIC_API_KEY` |
+| OpenAI | `openai/gpt-6.2-sol` | `OPENAI_API_KEY` |
+| Gemini | `gemini/gemini-3.1-pro-preview` | `GEMINI_API_KEY` |
+| Grok | `xai/grok-4.7` | `XAI_API_KEY` |
+| DeepSeek | `deepseek/deepseek-v4-pro` | `DEEPSEEK_API_KEY` |
+| Qwen | `qwen/qwen4-max` | `DASHSCOPE_API_KEY` |
+| Kimi | `kimi/kimi-k3.1-pro` | `MOONSHOT_API_KEY` |
+| GLM | `glm/glm-5.4` | `ZAI_API_KEY` |
+| OpenRouter | `openrouter/any/model` | `OPENROUTER_API_KEY` |
+| Ollama | `ollama/qwen3.6` | none |
+| vLLM, llama.cpp, LM Studio | `vllm`, `llamacpp`, `lmstudio` | none |
+| Any other OpenAI-compatible server | `custom/model` | `LLM_BASE_URL` |
+
+Check that it works before you start:
+
+```bash
+docker compose run --rm app python orchestra.py check     # with Docker
+python orchestra.py check                                 # without
+```
+
+### Running on your own GPU or cluster
+
+Point it at the server in `.env`. The model name can be left out: the server is asked.
+
+```env
+PAPER_MODEL=vllm
+VLLM_BASE_URL=http://gpu-node:8000/v1
+```
+
+Give the model 32K tokens of context or more, or it cannot read all of your material
+([details](docs/providers.md#your-own-machine-or-cluster)).
+
+## Write a paper
+
+You need a folder with two files, like [examples/quickstart](examples/quickstart):
+
+| File | What to put in it |
+|---|---|
+| `idea_sparse.md` | The problem, your hypothesis, your method, your contributions |
+| `experimental_log.md` | Setup, every result as a table, what you observed |
+| `figures/` (optional) | Your own figures. Put each caption in a `.txt` file of the same name |
+
+Paste them into the web app, or use the command line:
+
+```bash
+python orchestra.py write --raw_materials_dir examples/quickstart --use_plotting
+```
+
+With Docker, put your folder inside `my_paper/`; the paper appears in `paper_output/`:
+
+```bash
+docker compose run --rm app python orchestra.py write \
+  --raw_materials_dir my_paper --output_dir paper_output/my_paper --use_plotting
+```
+
+| Option | What it does |
+|---|---|
+| `--model provider/model` | Use this model instead of `PAPER_MODEL` |
+| `--use_plotting` | Make the figures too |
+| `--latex_template_dir templates/cvpr2025` | Another template. Add your own as a folder in `templates/` |
+| `--research_cutoff 2026-06` | Only cite papers published before this month |
+| `--max_refinement_rounds 1 --num_reviews 1` | Faster and cheaper: one round of revision, one reviewer |
+| `--max_papers 20 --max_figures 2` | Faster and cheaper: a shorter paper |
+
+The result is `final_paper.pdf`, its LaTeX in `content_refinement_workdir/`, and the tokens it
+used in `llm_usage.json`.
+
+## Good to know
+
+- **It is a first draft.** Check every number against your log and every citation against its
+  source. Know your venue's rules on AI-written text.
+- **The model matters.** A small local model will finish a paper, but a weaker one.
+- **Citations are real papers.** Each is found in Semantic Scholar, arXiv, OpenAlex or Crossref,
+  or it is left out. Whether it supports the sentence that cites it is yours to check.
+  The free `SEMANTIC_SCHOLAR_API_KEY` and `OPENALEX_API_KEY` find more of them.
+- **Figures are drawn by code that the model writes**, run on your computer without your API
+  keys in its environment. Docker isolates it further.
+- **Your material goes only to the provider you chose**, and search keywords to the indexes
+  above. With a local model, nothing else leaves your machine.
+
+## Development
+
+```bash
+pip install -r requirements.txt pytest
+python -m pytest
+```
+
+No test calls a real model. Adding a provider takes
+[one entry in a table](docs/providers.md#adding-a-provider).
 
 ## Citation
 
-If you find this repo or our paper helpful, please cite it as follows:
+The method is the work of the original authors. Please cite their paper:
 
 ```bibtex
 @article{song2026paperorchestra,
@@ -100,6 +162,6 @@ If you find this repo or our paper helpful, please cite it as follows:
 }
 ```
 
-# Disclaimer
+## License
 
-This is not an officially supported Google product.
+[Apache 2.0](LICENSE), like the original. This is not an officially supported Google product.

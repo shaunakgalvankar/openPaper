@@ -2,6 +2,10 @@
 *.out
 .env
 *.log
+.venv/
+.pytest_cache/
+.DS_Store
 datasets/*
 paper_output*
+my_paper/
 *.zip

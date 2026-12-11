@@ -1,0 +1,20 @@
+# docker compose up                  the web app, at http://localhost:8501
+# docker compose run --rm app python orchestra.py check
+services:
+  app:
+    build: .
+    image: paper-orchestra
+    ports:
+      # Only this computer can reach it: anyone who can open the app can spend your credits.
+      - "127.0.0.1:8501:8501"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # A model server on this computer is not at "localhost" as seen from a container.
+      LOCAL_LLM_HOST: host.docker.internal
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./paper_output:/app/paper_output
+      - ./my_paper:/app/my_paper
