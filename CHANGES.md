@@ -35,7 +35,8 @@ original authors'.
   environment. If it fails, the model gets to fix it.
 - Figures you provide reach the paper. Before, they were left out unless you also wrote an
   `info.json`.
-- A draft that does not compile is repaired instead of starting over.
+- LaTeX errors in the draft are repaired, missing packages are added, and misspelled or invented
+  citation keys are corrected or removed.
 - Replies that are cut off or incomplete are asked for again.
 - The command line reports failure in its exit code.
 - `--use_plotting` works without a value.

@@ -35,6 +35,7 @@ import json
 from typing import List, Dict
 
 from methods.prompts.section_writing_agent import section_writing_agent_prompt
+from utils.latex_utils import tidy
 from utils.llm import parse_latex_document
 from utils.llm_backend_utils import call_llm_with_images
 
@@ -202,7 +203,7 @@ Here are the input materials for the paper.
             result_parsing_func=parse_latex_document,
             check_parsed_response_not_none=True,
         )
-        cleaned_latex = response_dict["parsed_response"]
+        cleaned_latex = tidy(response_dict["parsed_response"], citation_map)
 
         with open(output_path, "w", encoding="utf-8") as f:
             f.write(cleaned_latex)

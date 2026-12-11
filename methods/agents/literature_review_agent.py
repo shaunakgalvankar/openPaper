@@ -26,6 +26,7 @@ from pydantic import BaseModel
 from methods.prompts.literature_review_agent import (
     literature_review_agent_writter_prompt,
 )
+from utils.latex_utils import tidy
 from utils.llm import FatalLLMError, parse_json_results, parse_latex_document, resolve
 from utils.llm_backend_utils import call_llm_with_contents
 from utils.scholar_utils import find_paper, normalize_title, search_papers
@@ -679,7 +680,7 @@ Return JSON only:
             generation_configs={"system_instruction": writer_system_prompt},
             result_parsing_func=parse_latex_document,
         )
-        return response_dict["parsed_response"]
+        return tidy(response_dict["parsed_response"], paper_keys)
 
     def _generate_key(self, authors_raw, year, title):
         if not authors_raw:

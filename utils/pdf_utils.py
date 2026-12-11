@@ -168,6 +168,15 @@ def get_paper_references_from_pdf(
     return None
 
 
+def count_latex_errors(cwd, texfile_name):
+    """How many errors LaTeX reported. It may have made a PDF regardless."""
+    log_path = os.path.join(cwd, f"{texfile_name}.log")
+    if not os.path.exists(log_path):
+        return 0
+    with open(log_path, "r", encoding="utf-8", errors="replace") as f:
+        return sum(line.startswith("!") for line in f)
+
+
 def latex_errors(cwd, texfile_name, max_chars=4000):
     """The error lines of a LaTeX log, each with the few lines that explain it."""
     log_path = os.path.join(cwd, f"{texfile_name}.log")

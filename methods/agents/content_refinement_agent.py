@@ -19,7 +19,14 @@ import traceback
 import json
 import shutil
 
-from utils.pdf_utils import compile_latex, latex_errors, load_paper, pdf_to_grid_images
+from utils.pdf_utils import (
+    compile_latex,
+    count_latex_errors,
+    latex_errors,
+    load_paper,
+    pdf_to_grid_images,
+)
+from utils.latex_utils import tidy
 from utils.llm import FatalLLMError, Part, parse_json_latex_response, parse_latex_document
 from utils.llm_backend_utils import call_llm_with_contents, call_llm_with_images
 
@@ -179,11 +186,42 @@ Respond in JSON format with the following structure:
             traceback.print_exc()
             return {"Error": str(e)}
 
+    def _tidy(self, latex: str) -> str:
+        try:
+            keys = json.loads(self._read_file(self.citation_map_path) or "{}")
+        except json.JSONDecodeError:
+            keys = {}
+        return tidy(latex, keys)
+
     def _repair_initial_draft(self, pdf_path: str, max_repairs: int = 2):
-        """Asks the model to fix a draft that does not compile, using the LaTeX log."""
+        """Has the model fix the LaTeX errors in the draft.
+
+        LaTeX often makes a PDF in spite of errors, and then parts of it are wrong. A
+        repair is kept only if it leaves fewer errors.
+        """
+
+        def state():
+            made_pdf = os.path.exists(pdf_path)
+            return (not made_pdf, count_latex_errors(self.work_dir, "initial_draft"))
+
+        def use(latex):
+            with open(
+                os.path.join(self.work_dir, "initial_draft.tex"), "w", encoding="utf-8"
+            ) as f:
+                f.write(latex)
+            if os.path.exists(pdf_path):
+                os.remove(pdf_path)
+            compile_latex(self.work_dir, pdf_path, "initial_draft")
+
         for attempt in range(max_repairs):
-            print(f" >> Draft does not compile. Repairing ({attempt + 1}/{max_repairs})...")
-            prompt = f"""This LaTeX document does not compile. Fix only what stops it from compiling.
+            before = state()
+            if before == (False, 0):
+                return
+            print(
+                f" >> The draft has {before[1]} LaTeX errors."
+                f" Repairing ({attempt + 1}/{max_repairs})..."
+            )
+            prompt = f"""This LaTeX document has errors. Fix only the errors.
 Do not change the content, claims, numbers or citations.
 
 --- ERRORS ---
@@ -205,14 +243,17 @@ Output the full corrected document inside a ```latex block."""
             except Exception as e:
                 print(f" >> Repair failed: {e}")
                 continue
-            self.current_tex = fixed
-            with open(
-                os.path.join(self.work_dir, "initial_draft.tex"), "w", encoding="utf-8"
-            ) as f:
-                f.write(fixed)
-            compile_latex(self.work_dir, pdf_path, "initial_draft")
-            if os.path.exists(pdf_path):
-                return
+            fixed = self._tidy(fixed)
+            # A model that "repairs" a paper by dropping half of it does not count.
+            if len(fixed) < 0.9 * len(self.current_tex):
+                print(" >> The repair lost part of the paper. Keeping the draft.")
+                continue
+            use(fixed)
+            if state() < before:
+                self.current_tex = fixed
+            else:
+                print(" >> The repair did not help. Keeping the draft.")
+                use(self.current_tex)
 
     def _extract_scores(self, review: dict) -> dict:
         """Extracts numerical scores from the review dictionary for comparison."""
@@ -264,8 +305,7 @@ Output the full corrected document inside a ```latex block."""
             f.write(self.current_tex)
 
         compile_latex(self.work_dir, initial_pdf_path, "initial_draft")
-        if not os.path.exists(initial_pdf_path):
-            self._repair_initial_draft(initial_pdf_path)
+        self._repair_initial_draft(initial_pdf_path)
         print(f" >> Initial PDF saved to {initial_pdf_path}")
 
         if not os.path.exists(initial_pdf_path):
@@ -348,6 +388,7 @@ INSTRUCTION:
                 if not new_tex:
                     print(" >> Error: No LaTeX generated.")
                     break
+                new_tex = self._tidy(new_tex)
 
                 with open(
                     os.path.join(self.work_dir, f"{cur_filename}.tex"),
@@ -566,7 +607,7 @@ block.
                     max_retries=2,
                 )
 
-                new_tex = response_dict["parsed_response"]
+                new_tex = self._tidy(response_dict["parsed_response"])
 
                 candidate_tex_name = f"formatted_candidate_v{fmt_i+1}"
                 candidate_tex_path = os.path.join(
