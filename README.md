@@ -128,8 +128,12 @@ used in `llm_usage.json`.
 
 ## Good to know
 
-- **It is a first draft.** Check every number against your log and every citation against its
-  source. Know your venue's rules on AI-written text.
+- **It can make things up, so check every claim against your notes.** The revision step tries to
+  raise an AI reviewer's score, and may do it by inventing results. In our test with a local
+  Qwen 3.6, the first draft was faithful, but the revision claimed comparisons with two systems
+  that were never run. Compare `initial_draft.pdf` with the final paper, both in
+  `content_refinement_workdir/`, or turn revision off with `--max_refinement_rounds 0`.
+- **It is a first draft.** Know your venue's rules on AI-written text.
 - **The model matters.** A small local model will finish a paper, but a weaker one.
 - **Citations are real papers.** Each is found in Semantic Scholar, arXiv, OpenAlex or Crossref,
   or it is left out. Whether it supports the sentence that cites it is yours to check.
