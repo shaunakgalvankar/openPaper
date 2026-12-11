@@ -193,6 +193,8 @@ PROVIDERS: Dict[str, Provider] = {
         _local("llamacpp", "llama.cpp server", 8080, aliases=("llama.cpp", "llama-server")),
         _local("vllm", "vLLM", 8000, concurrency=8),
         _local("sglang", "SGLang", 30000, concurrency=8),
+        _local("tensorrt", "TensorRT-LLM (trtllm-serve)", 8000, concurrency=8,
+               aliases=("tensorrt-llm", "trtllm", "trt")),
         # --- Anything else that speaks the OpenAI chat API ---
         Provider("custom", "Any OpenAI-compatible server (LLM_BASE_URL)",
                  key_envs=("LLM_API_KEY",), group="local", token_param=None,

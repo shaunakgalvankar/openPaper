@@ -1,0 +1,10 @@
+openPaper
+Copyright 2026 Shaunak Galvankar
+
+This product is a fork of PaperOrchestra
+(https://github.com/google-research/paper-orchestra),
+Copyright 2026 Google LLC, by Yiwen Song, Yale Song, Tomas Pfister and Jinsung Yoon,
+licensed under the Apache License, Version 2.0.
+
+Files changed from the original are marked "Modified from the original PaperOrchestra".
+CHANGES.md describes the changes.

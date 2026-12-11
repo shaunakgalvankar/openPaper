@@ -29,7 +29,7 @@ REPO_DIR = os.path.dirname(os.path.abspath(__file__))
 def main(argv=None) -> int:
     """Writes one paper. Returns 0 if it worked."""
     parser = argparse.ArgumentParser(
-        description="CLI for generating a single paper from the Paper Orchestra pipeline."
+        description="CLI for generating a single paper with openPaper."
     )
 
     parser.add_argument(

@@ -5,7 +5,7 @@
 The code gets an empty working directory, a time limit and none of your
 environment variables, so it cannot read your API keys from the environment. It
 is still able to read your files and use the network: for real isolation, run
-PaperOrchestra in Docker.
+openPaper in Docker.
 """
 
 import os

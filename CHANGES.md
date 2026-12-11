@@ -1,4 +1,4 @@
-# Changes from the original PaperOrchestra
+# What openPaper changes from PaperOrchestra
 
 Forked from [google-research/paper-orchestra](https://github.com/google-research/paper-orchestra)
 at commit `4e3c0c0`. The agents, their prompts and the order in which they work are the

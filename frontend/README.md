@@ -1,15 +1,15 @@
-# Paper Orchestra Frontend
+# openPaper Frontend
 
 With Docker, `docker compose up` starts it and nothing below is needed.
 
-This directory contains the Streamlit frontend for Paper Orchestra.
+This directory contains the Streamlit frontend for openPaper.
 
 ## How to Launch the Demo Locally
 
 1. Ensure you have activated your environment and installed dependencies.
 2. Navigate to the project root directory:
    ```bash
-   cd paper-orchestra
+   cd openPaper
    source .venv/bin/activate
    ```
 3. Run the Streamlit application:

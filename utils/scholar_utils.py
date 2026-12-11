@@ -44,7 +44,7 @@ cur_dir = os.path.dirname(os.path.realpath(__file__))
 load_dotenv(os.path.join(cur_dir, "../.env"))
 
 S2_FIELDS = "title,authors,venue,year,abstract,citationCount,journal,publicationDate"
-_HEADERS = {"User-Agent": "PaperOrchestra/1.0"}
+_HEADERS = {"User-Agent": "openPaper/1.0"}
 _MAX_FAILURES = 3
 
 

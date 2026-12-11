@@ -46,7 +46,7 @@ from utils.llm import providers as llm_providers
 from utils.llm.health import check_model
 
 st.set_page_config(
-    page_title="Paper Orchestra - AI Paper Writer",
+    page_title="openPaper - AI Paper Writer",
     page_icon="🎻",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -600,9 +600,9 @@ def handle_live_execution(
 # MAIN PAGE ROUTING
 # ------------------------------------------------------------------------
 
-st.title("🎻 Paper Orchestra Demo")
+st.title("🎻 openPaper")
 st.markdown(
-    "Demonstrating the automated paper writing process as detailed in [PaperOrchestra](https://arxiv.org/abs/2604.05018)."
+    "A fork of Google Research's [PaperOrchestra](https://github.com/google-research/paper-orchestra) ([paper](https://arxiv.org/abs/2604.05018)) that works with any model."
 )
 
 steps = [

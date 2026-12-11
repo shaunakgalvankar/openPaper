@@ -1,23 +1,29 @@
-# 🎻 PaperOrchestra, with any model
+# 🎻 openPaper
 
 Turn your research notes and experiment logs into a LaTeX paper, with **the model you already
 pay for or run yourself**: Claude, GPT, Gemini, Grok, DeepSeek, Qwen, Kimi, GLM, MiniMax,
-OpenRouter, or a local model on Ollama, llama.cpp, vLLM or LM Studio.
+OpenRouter, or a local model on Ollama, vLLM, SGLang, llama.cpp or LM Studio.
 
-This is a fork of Google Research's
-[PaperOrchestra](https://github.com/google-research/paper-orchestra)
-([paper](https://arxiv.org/abs/2604.05018)), which only works with Gemini. It is not a Google
-product. [CHANGES.md](CHANGES.md) lists what is different.
+> **openPaper is a fork of [PaperOrchestra](https://github.com/google-research/paper-orchestra)
+> by Yiwen Song, Yale Song, Tomas Pfister and Jinsung Yoon (Google Cloud AI Research).**
+> The method, the agents and their prompts are their work, and this project would not exist
+> without it. Please read [their paper](https://arxiv.org/abs/2604.05018), star
+> [their repository](https://github.com/google-research/paper-orchestra), and
+> [cite them](#credits-and-citation) if you use this.
+>
+> openPaper adds support for models other than Gemini ([what changed](CHANGES.md)). It is an
+> independent project, not affiliated with or endorsed by Google.
 
 <div align="center">
-  <img src="assets/overview.png" alt="PaperOrchestra Overview" width="90%"/>
+  <img src="assets/overview.png" alt="Overview of the PaperOrchestra method" width="90%"/>
+  <br><sub>How it works. Figure by the PaperOrchestra authors.</sub>
 </div>
 
 ## Quick start
 
 ```bash
-git clone https://github.com/shaunakgalvankar/paper-orchestra.git
-cd paper-orchestra
+git clone https://github.com/shaunakgalvankar/openPaper.git
+cd openPaper
 cp .env.example .env
 ```
 
@@ -153,9 +159,21 @@ python -m pytest
 No test calls a real model. Adding a provider takes
 [one entry in a table](docs/providers.md#adding-a-provider).
 
-## Citation
+## Credits and citation
 
-The method is the work of the original authors. Please cite their paper:
+openPaper is built on **PaperOrchestra**, by
+[Yiwen Song](https://research.google/people/yiwensong/),
+[Yale Song](https://research.google/people/yalesong/),
+[Tomas Pfister](https://research.google/people/105803/) and
+[Jinsung Yoon](https://research.google/people/106672/) of Google Cloud AI Research. All credit
+for the method is theirs.
+
+- Paper: [PaperOrchestra: A Multi-Agent Framework for Automated AI Research Paper
+  Writing](https://arxiv.org/abs/2604.05018)
+  ([Google Research page](https://research.google/pubs/paperorchestra-a-multi-agent-framework-for-automated-ai-research-paper-writing/))
+- Code: [google-research/paper-orchestra](https://github.com/google-research/paper-orchestra)
+
+If openPaper helps your work, please cite their paper:
 
 ```bibtex
 @article{song2026paperorchestra,
@@ -168,4 +186,7 @@ The method is the work of the original authors. Please cite their paper:
 
 ## License
 
-[Apache 2.0](LICENSE), like the original. This is not an officially supported Google product.
+[Apache 2.0](LICENSE), like the original. The original code is Copyright 2026 Google LLC; files
+that openPaper changed say so at the top. See [NOTICE](NOTICE).
+
+This is not an officially supported Google product.

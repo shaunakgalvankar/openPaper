@@ -1,6 +1,6 @@
 # Contributing
 
-Issues and pull requests are welcome. Please run the tests before you open one:
+Pull requests are welcome. Please run the tests before you open one:
 
 ```bash
 pip install -r requirements.txt pytest

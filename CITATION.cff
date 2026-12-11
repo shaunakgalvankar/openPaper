@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: >-
+  openPaper is a fork of PaperOrchestra. If you use it, please cite the paper by
+  PaperOrchestra's authors.
+title: openPaper
+type: software
+license: Apache-2.0
+repository-code: https://github.com/shaunakgalvankar/openPaper
+authors:
+  - family-names: Galvankar
+    given-names: Shaunak
+preferred-citation:
+  type: article
+  title: "PaperOrchestra: A Multi-Agent Framework for Automated AI Research Paper Writing"
+  authors:
+    - family-names: Song
+      given-names: Yiwen
+    - family-names: Song
+      given-names: Yale
+    - family-names: Pfister
+      given-names: Tomas
+    - family-names: Yoon
+      given-names: Jinsung
+  journal: arXiv preprint arXiv:2604.05018
+  year: 2026
+  url: https://arxiv.org/abs/2604.05018

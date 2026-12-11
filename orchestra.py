@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 Shaunak Galvankar
 # SPDX-License-Identifier: Apache-2.0
-"""PaperOrchestra with any model.
+"""openPaper: write papers with any model. A fork of Google's PaperOrchestra.
 
   python orchestra.py setup                  choose a provider, save its key to .env
   python orchestra.py check                  test your model, vision and LaTeX

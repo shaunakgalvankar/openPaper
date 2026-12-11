@@ -88,7 +88,9 @@ def _describe(error: Exception) -> Tuple[Optional[int], str]:
     return (status if isinstance(status, int) else None), str(error)
 
 
-def _adapt(error: Exception, request: Request, quirks: Set[str]) -> Optional[str]:
+def _adapt(
+    error: Exception, request: Request, quirks: Set[str], limits_output: bool
+) -> Optional[str]:
     """Works out what a provider objected to. Returns the new quirk, if there is one."""
     status, message = _describe(error)
     if status is None or status in (401, 402, 403, 429) or status in (502, 503, 504):
@@ -111,7 +113,8 @@ def _adapt(error: Exception, request: Request, quirks: Set[str]) -> Optional[str
         return "no_temperature"
     if rule("max_completion_tokens", r"max_completion_tokens"):
         return "max_completion_tokens"
-    if rule("no_max_tokens", r"max_tokens|max_completion_tokens|max_output|output tokens"):
+    sends_limit = request.max_tokens or limits_output
+    if rule("no_max_tokens", r"max_tokens|max_completion_tokens|max_output", sends_limit):
         return "no_max_tokens"
     if rule("no_stream_options", r"stream_options|include_usage"):
         return "no_stream_options"
@@ -174,7 +177,7 @@ def _complete(ref: ModelRef, request: Request) -> Completion:
             with _slot(ref):
                 return backend.complete(request, quirks)
         except Exception as e:
-            quirk = _adapt(e, request, quirks)
+            quirk = _adapt(e, request, quirks, bool(ref.provider.token_param))
             if quirk is None:
                 raise
             print(f"{ref}: adjusting for this model ({quirk.replace('_', ' ')}).")
@@ -265,7 +268,7 @@ def generate_image(model_name: str, prompt: str, aspect_ratio: str = "16:9") -> 
     ref = target(model_name)
     if not ref.provider.image_api:
         raise FatalLLMError(
-            f"{ref.provider.label} has no image model that PaperOrchestra can use."
+            f"{ref.provider.label} has no image model that openPaper can use."
         )
     with _slot(ref):
         result = get_backend(ref.provider).generate_image(ref.model, prompt, aspect_ratio)

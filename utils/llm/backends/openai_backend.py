@@ -32,7 +32,7 @@ class OpenAIBackend:
             raise FatalLLMError(f"Set {provider.key_envs[0]} in .env to use {provider.label}.")
         headers = {}
         if provider.name == "openrouter":
-            headers["X-Title"] = "PaperOrchestra"
+            headers["X-Title"] = "openPaper"
         self.client = OpenAI(
             api_key=key or "not-needed",
             base_url=url,
