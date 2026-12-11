@@ -12,18 +12,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# Modified from the original PaperOrchestra to work with any model provider.
+
 import os
 import traceback
 import json
 import shutil
-from google.genai import types  # type: ignore
 
-from utils.pdf_utils import compile_latex, load_paper, pdf_to_grid_images
-from utils.gemini_utils import (
-    call_gemini_with_contents,
-    parse_gemini_json_latex_response,
-    call_gemini_with_images,
-)
+from utils.pdf_utils import compile_latex, latex_errors, load_paper, pdf_to_grid_images
+from utils.llm import FatalLLMError, Part, parse_json_latex_response, parse_latex_document
+from utils.llm_backend_utils import call_llm_with_contents, call_llm_with_images
 
 from autoraters.agent_review import perform_review_agentreview
 
@@ -38,8 +36,9 @@ class ContentRefinementAgent:
         experimental_log_path: str,
         citation_map_path: str,
         guidelines_path: str,
-        model_name: str = "gemini-3.1-pro-preview",
+        model_name: str = None,
         max_reflections: int = 3,
+        num_reviews: int = 3,
         work_dir: str = "./paper_workspace",
     ):
         """
@@ -48,6 +47,7 @@ class ContentRefinementAgent:
         """
         self.model_name = model_name
         self.max_reflections = max_reflections
+        self.num_reviews = num_reviews
         self.system_prompt = content_refinement_agent_system_prompt
         self.work_dir = work_dir
 
@@ -90,6 +90,7 @@ class ContentRefinementAgent:
             review = perform_review_agentreview(
                 text=paper_text,
                 model_name=self.model_name,
+                num_review_ensemble=self.num_reviews,
             )
 
             score = review.get("Overall", 0)
@@ -103,6 +104,8 @@ class ContentRefinementAgent:
                 json.dump(review, f, indent=4)
 
             return review, float(score)
+        except FatalLLMError:
+            raise
         except Exception as e:
             print(f" >> [Reviewer] Error generating review: {e}")
             traceback.print_exc()
@@ -162,7 +165,7 @@ Respond in JSON format with the following structure:
 ```
 """
             )
-            response_dict = call_gemini_with_images(
+            response_dict = call_llm_with_images(
                 prompt=prompt,
                 images=image_paths,
                 model_name=self.model_name,
@@ -175,6 +178,41 @@ Respond in JSON format with the following structure:
             print(f" >> [VLM] Error generating formatting review: {e}")
             traceback.print_exc()
             return {"Error": str(e)}
+
+    def _repair_initial_draft(self, pdf_path: str, max_repairs: int = 2):
+        """Asks the model to fix a draft that does not compile, using the LaTeX log."""
+        for attempt in range(max_repairs):
+            print(f" >> Draft does not compile. Repairing ({attempt + 1}/{max_repairs})...")
+            prompt = f"""This LaTeX document does not compile. Fix only what stops it from compiling.
+Do not change the content, claims, numbers or citations.
+
+--- ERRORS ---
+{latex_errors(self.work_dir, "initial_draft")}
+
+--- LATEX SOURCE ---
+{self.current_tex}
+
+Output the full corrected document inside a ```latex block."""
+            try:
+                fixed = call_llm_with_contents(
+                    contents=prompt,
+                    model_name=self.model_name,
+                    result_parsing_func=parse_latex_document,
+                    max_retries=2,
+                )["parsed_response"]
+            except FatalLLMError:
+                raise
+            except Exception as e:
+                print(f" >> Repair failed: {e}")
+                continue
+            self.current_tex = fixed
+            with open(
+                os.path.join(self.work_dir, "initial_draft.tex"), "w", encoding="utf-8"
+            ) as f:
+                f.write(fixed)
+            compile_latex(self.work_dir, pdf_path, "initial_draft")
+            if os.path.exists(pdf_path):
+                return
 
     def _extract_scores(self, review: dict) -> dict:
         """Extracts numerical scores from the review dictionary for comparison."""
@@ -194,7 +232,7 @@ Respond in JSON format with the following structure:
             val = review.get(axis, 0)
             try:
                 scores[axis] = float(val)
-            except ValueError:
+            except (TypeError, ValueError):
                 scores[axis] = 0.0
         return scores
 
@@ -226,6 +264,8 @@ Respond in JSON format with the following structure:
             f.write(self.current_tex)
 
         compile_latex(self.work_dir, initial_pdf_path, "initial_draft")
+        if not os.path.exists(initial_pdf_path):
+            self._repair_initial_draft(initial_pdf_path)
         print(f" >> Initial PDF saved to {initial_pdf_path}")
 
         if not os.path.exists(initial_pdf_path):
@@ -290,16 +330,16 @@ INSTRUCTION:
 
             print(" >> calling Refinement Agent...")
             try:
-                response_dict = call_gemini_with_contents(
+                response_dict = call_llm_with_contents(
                     contents=[
-                        types.Part.from_bytes(
+                        Part.from_bytes(
                             data=pdf_bytes, mime_type="application/pdf"
                         ),
-                        types.Part.from_text(text=user_prompt_text),
+                        Part.from_text(text=user_prompt_text),
                     ],
                     generation_configs={"system_instruction": self.system_prompt},
                     model_name=self.model_name,
-                    result_parsing_func=parse_gemini_json_latex_response,
+                    result_parsing_func=parse_json_latex_response,
                 )
 
                 parsed = json.loads(response_dict["parsed_response"])
@@ -494,7 +534,7 @@ INSTRUCTION:
                 print(" >> No critical formatting issues found. Breaking loop.")
                 break
 
-            print(" >> [VLM] Found formatting issues. Calling Gemini to fix...")
+            print(" >> [VLM] Found formatting issues. Calling the model to fix...")
 
             prompt = f"""You are a LaTeX formatting expert. Your task is to fix the formatting issues identified in the feedback below.
 You must STRICTLY follow the provided formatting guidelines.
@@ -517,20 +557,16 @@ block.
 """
 
             try:
-                response_dict = call_gemini_with_contents(
+                response_dict = call_llm_with_contents(
                     contents=[
-                        types.Part.from_text(text=prompt),
+                        Part.from_text(text=prompt),
                     ],
                     model_name=self.model_name,
-                    result_parsing_func=lambda x: {"raw_response": x},
-                    check_parsed_response_not_none=False,
+                    result_parsing_func=parse_latex_document,
+                    max_retries=2,
                 )
 
-                raw_response = response_dict["raw_response"]
-                if "```latex" in raw_response:
-                    new_tex = raw_response.split("```latex")[1].split("```")[0].strip()
-                else:
-                    new_tex = raw_response.strip()
+                new_tex = response_dict["parsed_response"]
 
                 candidate_tex_name = f"formatted_candidate_v{fmt_i+1}"
                 candidate_tex_path = os.path.join(

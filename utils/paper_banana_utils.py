@@ -12,21 +12,18 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# Modified from the original PaperOrchestra to work with any model provider.
+
 import base64
-import io
-import re
 import os
 import json
-import matplotlib.pyplot as plt
 import json_repair
 from typing import Dict, Any, List, Tuple
-from google.genai import types
 
-from utils.gemini_utils import (
-    call_gemini_with_text_prompt,
-    call_gemini_with_contents,
-    generate_image_with_gemini,
-)
+from utils.llm import FatalLLMError, Part, generate_image, identity_parse, parse_json_results
+from utils.llm.media import to_jpeg
+from utils.llm_backend_utils import call_llm_with_contents, call_llm_with_text_prompt
+from utils.plot_sandbox import run_plot_code
 
 cur_dir = os.path.dirname(os.path.realpath(__file__))
 PB_DIR = os.path.join(cur_dir, "../../PaperBanana")
@@ -289,41 +286,30 @@ Provide your response strictly in the following JSON format.
 # ==========================================
 
 
-def execute_plot_code_worker(code_text: str) -> str:
+def draw_with_code(prompt: str, model_name: str, max_fixes: int = 2) -> str:
+    """Has a model write matplotlib code and runs it, letting the model fix its errors.
+
+    Returns the figure as a base64 JPEG, or None if the code never worked.
     """
-    Independent plot code execution worker:
-    1. Extract code
-    2. Execute plotting
-    3. Return JPEG as Base64 string
-    """
-    match = re.search(r"```python(.*?)```", code_text, re.DOTALL)
-    code_clean = match.group(1).strip() if match else code_text.strip()
-
-    plt.switch_backend("Agg")
-    plt.close("all")
-    plt.rcdefaults()
-
-    try:
-        exec_globals = {}
-        exec(code_clean, exec_globals)
-        if plt.get_fignums():
-            buf = io.BytesIO()
-            plt.savefig(buf, format="jpeg", bbox_inches="tight", dpi=300)
-            plt.close("all")
-
-            buf.seek(0)
-            img_bytes = buf.read()
-            return base64.b64encode(img_bytes).decode("utf-8")
-        else:
-            return None
-
-    except Exception as e:
-        print(f"Error executing plot code: {e}")
-        return None
-
-
-def identity_parse(response: str):
-    return response
+    request = prompt
+    for attempt in range(max_fixes + 1):
+        code = call_llm_with_contents(
+            contents=[
+                Part.from_text(text=PLOT_VISUALIZER_AGENT_SYSTEM_PROMPT),
+                Part.from_text(text=request),
+            ],
+            model_name=model_name,
+            result_parsing_func=identity_parse,
+        )["parsed_response"]
+        image, error = run_plot_code(code)
+        if image:
+            return base64.b64encode(to_jpeg(image)).decode("utf-8")
+        print(f"Error executing plot code (attempt {attempt + 1}): {error[-300:]}")
+        request = (
+            f"{prompt}\n\nThis code failed:\n{code}\n\nError:\n{error}\n\n"
+            "Return the full corrected code only."
+        )
+    return None
 
 
 # ==========================================
@@ -335,7 +321,7 @@ def retrieve_few_shot_examples(
     task_name: str,
     raw_content: str,
     description: str,
-    model_name: str = "gemini-3.1-pro-preview",
+    model_name: str = None,
 ) -> List[Dict]:
     """
     Retrieves Top-10 relevant examples from PaperBanana reference dataset.
@@ -375,10 +361,10 @@ def retrieve_few_shot_examples(
 
     user_prompt += "Now, based on the Target Input and the Candidate Pool, select the Top 10 most relevant examples."
 
-    response_dict = call_gemini_with_contents(
+    response_dict = call_llm_with_contents(
         contents=[
-            types.Part.from_text(text=system_prompt),
-            types.Part.from_text(text=user_prompt),
+            Part.from_text(text=system_prompt),
+            Part.from_text(text=user_prompt),
         ],
         model_name=model_name,
         result_parsing_func=identity_parse,
@@ -403,7 +389,7 @@ def generate_figure_caption(
     description: str,
     figure_desc: str,
     base64_image: str = None,
-    model_name: str = "gemini-3.1-pro-preview",
+    model_name: str = None,
 ) -> str:
     """
     Generates a caption for the figure based on its final description and context.
@@ -434,12 +420,12 @@ def generate_figure_caption(
 
     if base64_image and len(base64_image) > 100:
         contents = [
-            types.Part.from_text(text=prompt),
-            types.Part.from_bytes(
+            Part.from_text(text=prompt),
+            Part.from_bytes(
                 data=base64.b64decode(base64_image), mime_type="image/jpeg"
             ),
         ]
-        response_dict = call_gemini_with_contents(
+        response_dict = call_llm_with_contents(
             contents=contents,
             model_name=model_name,
             result_parsing_func=identity_parse,
@@ -447,7 +433,7 @@ def generate_figure_caption(
             check_parsed_response_not_none=True,
         )
     else:
-        response_dict = call_gemini_with_text_prompt(
+        response_dict = call_llm_with_text_prompt(
             prompt=prompt,
             model_name=model_name,
             result_parsing_func=identity_parse,
@@ -469,7 +455,7 @@ def predict_figure_content(
     raw_content: str,
     description: str,
     examples: List[Dict],
-    model_name: str = "gemini-3.1-pro-preview",
+    model_name: str = None,
 ) -> str:
     """
     Predicts the detailed figure description using LLM and few-shot examples.
@@ -484,7 +470,7 @@ def predict_figure_content(
         visual_intent_label = "Diagram Caption"
 
     user_prompt = ""
-    contents = [types.Part.from_text(text=system_prompt)]
+    contents = [Part.from_text(text=system_prompt)]
 
     for idx, item in enumerate(examples):
         user_prompt += f"Example {idx+1}:\n"
@@ -495,7 +481,7 @@ def predict_figure_content(
 
         user_prompt += f"{content_label}: {item_content}\n"
         user_prompt += f"{visual_intent_label}: {item.get('visual_intent', item.get('caption', ''))}\nReference {task_name.capitalize()}: "
-        contents.append(types.Part.from_text(text=user_prompt))
+        contents.append(Part.from_text(text=user_prompt))
 
         # Resolve related image base64
         image_path = os.path.join(
@@ -505,7 +491,7 @@ def predict_figure_content(
             with open(image_path, "rb") as f:
                 ref_image_base64 = base64.b64encode(f.read()).decode("utf-8")
                 contents.append(
-                    types.Part.from_bytes(
+                    Part.from_bytes(
                         data=base64.b64decode(ref_image_base64), mime_type="image/jpeg"
                     )
                 )
@@ -521,9 +507,9 @@ def predict_figure_content(
         user_prompt += " (do not include figure titles)"
     user_prompt += ":"
 
-    contents.append(types.Part.from_text(text=user_prompt))
+    contents.append(Part.from_text(text=user_prompt))
 
-    response_dict = call_gemini_with_contents(
+    response_dict = call_llm_with_contents(
         contents=contents,
         model_name=model_name,
         result_parsing_func=identity_parse,
@@ -536,7 +522,7 @@ def style_figure_content(
     raw_content: str,
     description: str,
     figure_desc: str,
-    model_name: str = "gemini-3.1-pro-preview",
+    model_name: str = None,
 ) -> str:
     """
     Refines the basic figure description into a professionally styled description.
@@ -562,10 +548,10 @@ def style_figure_content(
     user_prompt += f"{context_labels[0]}: {raw_content}\n"
     user_prompt += f"{context_labels[1]}: {description}\nYour Output:"
 
-    response_dict = call_gemini_with_contents(
+    response_dict = call_llm_with_contents(
         contents=[
-            types.Part.from_text(text=system_prompt),
-            types.Part.from_text(text=user_prompt),
+            Part.from_text(text=system_prompt),
+            Part.from_text(text=user_prompt),
         ],
         model_name=model_name,
         result_parsing_func=identity_parse,
@@ -580,7 +566,7 @@ def critique_and_revise_figure(
     figure_desc: str,
     base64_image: str,
     round_idx: int,
-    model_name: str = "gemini-3.1-pro-preview",
+    model_name: str = None,
 ) -> Tuple[str, str]:
     """
     Critiques the generated figure and provides revised descriptions.
@@ -595,47 +581,38 @@ def critique_and_revise_figure(
         context_labels = ["Methodology Section", "Figure Caption"]
 
     contents = [
-        types.Part.from_text(text=system_prompt),
-        types.Part.from_text(text=critique_target),
+        Part.from_text(text=system_prompt),
+        Part.from_text(text=critique_target),
     ]
 
     if base64_image and len(base64_image) > 100:
         contents.append(
-            types.Part.from_bytes(
+            Part.from_bytes(
                 data=base64.b64decode(base64_image), mime_type="image/jpeg"
             )
         )
     else:
         contents.append(
-            types.Part.from_text(
+            Part.from_text(
                 text="\n[SYSTEM NOTICE] The plot image could not be generated based on the current description (likely due to invalid code). Please check the description for errors (e.g., syntax issues, missing data) and provide a revised version."
             )
         )
 
     user_prompt = f"\nDetailed Description: {figure_desc}\n{context_labels[0]}: {raw_content}\n{context_labels[1]}: {description}\nYour Output:"
-    contents.append(types.Part.from_text(text=user_prompt))
+    contents.append(Part.from_text(text=user_prompt))
 
-    response_dict = call_gemini_with_contents(
+    response_dict = call_llm_with_contents(
         contents=contents,
         model_name=model_name,
         result_parsing_func=identity_parse,
     )
 
-    cleaned_response = (
-        response_dict["parsed_response"]
-        .replace("```json", "")
-        .replace("```", "")
-        .strip()
-    )
-    try:
-        eval_result = json_repair.loads(cleaned_response)
-        if not isinstance(eval_result, dict):
-            eval_result = {}
-    except Exception as e:
+    eval_result = parse_json_results(response_dict["parsed_response"])
+    if not isinstance(eval_result, dict):
         eval_result = {}
 
-    critic_suggestions = eval_result.get("critic_suggestions", "No changes needed.")
-    revised_description = eval_result.get("revised_description", "No changes needed.")
+    critic_suggestions = str(eval_result.get("critic_suggestions") or "No changes needed.")
+    revised_description = str(eval_result.get("revised_description") or "No changes needed.")
 
     if revised_description.strip() == "No changes needed.":
         revised_description = figure_desc
@@ -646,36 +623,50 @@ def critique_and_revise_figure(
 def generate_figure_visuals(
     task_name: str,
     figure_description: str,
-    model_name: str = "gemini-3.1-pro-preview",
-    image_model_name: str = "gemini-3-pro-image-preview",
+    model_name: str = None,
+    image_model_name: str = "code",
     aspect_ratio: str = "16:9",
 ) -> str:
     """
-    Generates the figure based on the task type.
+    Generates the figure based on the task type. Returns a base64 JPEG, or None.
     """
     if task_name == "plot":
-        prompt_text = f"Use python matplotlib to generate a statistical plot based on the following detailed description: {figure_description}\n Only provide the code without any explanations. Code:"
-        contents = [
-            types.Part.from_text(text=PLOT_VISUALIZER_AGENT_SYSTEM_PROMPT),
-            types.Part.from_text(text=prompt_text),
-        ]
-        response_dict = call_gemini_with_contents(
-            contents=contents,
-            model_name=model_name,
-            result_parsing_func=identity_parse,
+        return draw_with_code(
+            f"Use python matplotlib to generate a statistical plot based on the following detailed description: {figure_description}\n Only provide the code without any explanations. Code:",
+            model_name,
         )
-        code_text = response_dict["parsed_response"]
-        base64_img = execute_plot_code_worker(code_text)
-        return base64_img
-    else:
-        # Prompt for diagram image generation
-        prompt_text = f"Render an image based on the following detailed description: {figure_description}\n Note that do not include figure titles in the image. Diagram: "
 
-        return generate_image_with_gemini(
-            model_name=image_model_name,
-            prompt=prompt_text,
-            aspect_ratio=aspect_ratio,
-            generation_configs={
-                "system_instruction": DIAGRAM_VISUALIZER_AGENT_SYSTEM_PROMPT
-            },
+    if image_model_name and image_model_name != "code":
+        prompt = (
+            f"{DIAGRAM_VISUALIZER_AGENT_SYSTEM_PROMPT}\n\nRender an image based on the"
+            f" following detailed description: {figure_description}\n Note that do not"
+            " include figure titles in the image. Diagram: "
         )
+        for attempt in range(2):
+            try:
+                image = generate_image(image_model_name, prompt, aspect_ratio)
+                return base64.b64encode(to_jpeg(image.data)).decode("utf-8")
+            except Exception as e:
+                print(f"Warning: {image_model_name} could not draw the diagram: {e}")
+                if isinstance(e, FatalLLMError):
+                    break
+        print("Drawing the diagram as code instead.")
+
+    # Works with any model: the diagram is drawn with matplotlib shapes.
+    width, height = (float(x) for x in aspect_ratio.split(":"))
+    scale = 10 / max(width, height)
+    return draw_with_code(
+        f"""Use python matplotlib to draw the conceptual diagram described below for a research paper.
+Build it from matplotlib.patches (FancyBboxPatch, FancyArrowPatch, Circle...) and text on one axis with ax.axis("off").
+- Use figsize=({width * scale:.1f}, {height * scale:.1f}).
+- Set the axis limits explicitly and lay the boxes out on a grid, so nothing overlaps.
+- Wrap labels so that all text fits inside its box. Font size at least 9.
+- Arrows must start and end at box edges and must not cross text.
+- White background and at most five soft colors. No figure title.
+- Use only matplotlib and numpy. Do not read any files.
+
+Description: {figure_description}
+
+Only provide the code without any explanations. Code:""",
+        model_name,
+    )

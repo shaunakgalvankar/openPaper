@@ -12,11 +12,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# Modified from the original PaperOrchestra to work with any model provider.
+
 import os
 import json
 import numpy as np
 
-from utils.gemini_utils import call_gemini_with_text_prompt
+from utils.llm import parse_json_results
+from utils.llm_backend_utils import call_llm_with_text_prompt
 
 # --- AGENTREVIEW SPECIFIC CONSTANTS (From role_descriptions.py) ---
 
@@ -109,6 +112,18 @@ For the "Decision" field, don't use Weak Accept, Borderline Accept, Borderline R
 This JSON will be automatically parsed, so ensure the format is precise."""
 
 
+def _parse_review(response):
+    """A review must be an object with a score; anything else is asked for again."""
+    review = parse_json_results(response)
+    if not isinstance(review, dict):
+        return None
+    try:
+        float(review["Overall"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return review
+
+
 def perform_review_agentreview(
     text,
     model_name,
@@ -134,9 +149,10 @@ Here is the paper you are asked to review:
         parsed_reviews = []
         for i in range(num_review_ensemble):
             print(f"Generating ensemble review {i + 1}/{num_review_ensemble}...")
-            response = call_gemini_with_text_prompt(
+            response = call_llm_with_text_prompt(
                 prompt=base_prompt,
                 model_name=model_name,
+                result_parsing_func=_parse_review,
                 generation_configs={
                     "temperature": temperature,
                     "system_instruction": reviewer_system_prompt,
@@ -169,9 +185,10 @@ Here is the paper you are asked to review:
             if scores:
                 review[score] = int(round(np.mean(scores)))
     else:
-        response = call_gemini_with_text_prompt(
+        response = call_llm_with_text_prompt(
             prompt=base_prompt,
             model_name=model_name,
+            result_parsing_func=_parse_review,
             generation_configs={
                 "temperature": temperature,
                 "system_instruction": reviewer_system_prompt,
@@ -197,9 +214,10 @@ Review {i + 1}/{len(reviews)}:
 ```
 """
     base_prompt = AGENTREVIEW_INSTRUCTIONS + review_text
-    response = call_gemini_with_text_prompt(
+    response = call_llm_with_text_prompt(
         prompt=base_prompt,
         model_name=model,
+        result_parsing_func=_parse_review,
         generation_configs={
             "temperature": temperature,
             "system_instruction": meta_reviewer_system_prompt.format(

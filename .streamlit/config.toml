@@ -1,0 +1,6 @@
+# The app's own styling is light, so dark widgets would be unreadable on it.
+[theme]
+base = "light"
+
+[browser]
+gatherUsageStats = false

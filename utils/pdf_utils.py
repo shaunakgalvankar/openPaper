@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# Modified from the original PaperOrchestra to work with any model provider.
+
 import os
 import subprocess
 import json
@@ -128,7 +130,7 @@ Here is the paper text:
 
 
 def extract_reference_from_pdf_text(
-    paper_text: str, model_name: str = "gemini-3.1-pro-preview"
+    paper_text: str, model_name: str = None
 ) -> str:
     from utils.llm_backend_utils import call_llm_with_text_prompt
 
@@ -145,7 +147,7 @@ def extract_reference_from_pdf_text(
 
 
 def get_paper_references_from_pdf(
-    pdf_path: str, model_name: str = "gemini-3.1-pro-preview"
+    pdf_path: str, model_name: str = None
 ):
     try:
         paper_text = load_paper(pdf_path)
@@ -166,7 +168,21 @@ def get_paper_references_from_pdf(
     return None
 
 
-def compile_latex(cwd, pdf_file, texfile_name="template", timeout=30):
+def latex_errors(cwd, texfile_name, max_chars=4000):
+    """The error lines of a LaTeX log, each with the few lines that explain it."""
+    log_path = os.path.join(cwd, f"{texfile_name}.log")
+    if not os.path.exists(log_path):
+        return "(no LaTeX log was produced)"
+    with open(log_path, "r", encoding="utf-8", errors="replace") as f:
+        lines = f.read().splitlines()
+    out = []
+    for i, line in enumerate(lines):
+        if line.startswith("!"):
+            out += lines[i : i + 6] + ["---"]
+    return "\n".join(out)[:max_chars] or "\n".join(lines[-40:])
+
+
+def compile_latex(cwd, pdf_file, texfile_name="template", timeout=120):
     import os, shutil, subprocess, traceback, rich
 
     source_pdf = os.path.join(cwd, f"{texfile_name}.pdf")

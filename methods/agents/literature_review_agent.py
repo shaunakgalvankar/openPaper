@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# Modified from the original PaperOrchestra to work with any model provider.
+
 import json
 import os
 import re
@@ -20,13 +22,13 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import List, Optional, Dict
 from pydantic import BaseModel
-from google.genai import types  # type: ignore
 
 from methods.prompts.literature_review_agent import (
     literature_review_agent_writter_prompt,
 )
-from utils.gemini_utils import call_gemini_with_contents, parse_gemini_latex_results
-from utils.scholar_utils import s2_title_search
+from utils.llm import FatalLLMError, parse_json_results, parse_latex_document, resolve
+from utils.llm_backend_utils import call_llm_with_contents
+from utils.scholar_utils import find_paper, normalize_title, search_papers
 
 
 class CandidatePaper(BaseModel):
@@ -69,13 +71,29 @@ class HybridLiteratureAgent:
         latex_template_path: str,
         conference_guidelines_path: str,
         output_dir: str,
-        model_name: str = "gemini-3.1-pro-preview",
+        model_name: str = None,
         max_workers: int = 5,
+        search_model_name: str = None,
+        search_backend: str = "auto",
+        max_papers: int = None,
     ):
+        """
+        Args:
+          search_model_name: model that picks relevant papers (default: model_name).
+          search_backend: "google" finds papers with Gemini's Google Search, "scholar"
+            with scholarly indexes and any model, "auto" uses Google for Gemini models.
+          max_papers: keep at most this many papers, for models with a small context.
+        """
         self.output_dir = output_dir
         os.makedirs(output_dir, exist_ok=True)
 
         self.model_name = model_name
+        self.search_model_name = search_model_name or model_name
+        self.max_papers = max_papers
+        if search_backend == "auto":
+            kind = resolve(self.search_model_name).provider.kind
+            search_backend = "google" if kind == "gemini" else "scholar"
+        self.search_backend = search_backend
         self.max_workers = max_workers
         self.context_paths = {
             "idea.md": idea_path,
@@ -84,7 +102,7 @@ class HybridLiteratureAgent:
             "conference_guidelines.md": conference_guidelines_path,
         }
         self.context_files = self._load_context_files()
-        self.google_search_tool = types.Tool(google_search=types.GoogleSearch())
+        self.search_results: Dict[str, Dict] = {}
 
         self.registry_lock = threading.Lock()
         self.print_lock = threading.Lock()
@@ -130,7 +148,14 @@ class HybridLiteratureAgent:
         )
 
         # --- PHASE 2: ASSET GENERATION ---
+        self._limit_papers(unique_papers_registry)
         final_papers_list = list(unique_papers_registry.values())
+        if not final_papers_list:
+            self._safe_print(
+                "⚠️  No papers could be verified, so this paper will have NO citations."
+                " Check your internet connection, and add a free SEMANTIC_SCHOLAR_API_KEY"
+                " or OPENALEX_API_KEY to .env."
+            )
         bibtex_str = self._generate_bibtex(final_papers_list)
         citation_map = self._generate_citation_map(final_papers_list)
 
@@ -172,13 +197,18 @@ class HybridLiteratureAgent:
         if not active_tasks:
             return
 
-        self._safe_print(f"   🔎 Phase 1a: Google Candidates Discovery (MaxPool=10)...")
+        if self.search_backend == "scholar":
+            self._plan_queries(active_tasks)
+
+        self._safe_print(
+            f"   🔎 Phase 1a: Candidates Discovery ({self.search_backend}, MaxPool=10)..."
+        )
         all_candidates_with_tasks = []
 
-        with ThreadPoolExecutor(max_workers=10) as executor:  # Fast for Google Search!
+        with ThreadPoolExecutor(max_workers=10) as executor:
             future_to_task = {
                 executor.submit(
-                    self._process_search_task_google, task, outline, cutoff_date
+                    self._process_search_task, task, outline, cutoff_date
                 ): task
                 for task in active_tasks
             }
@@ -191,19 +221,19 @@ class HybridLiteratureAgent:
                             all_candidates_with_tasks.append(
                                 {"cand": cand_item, "task": task}
                             )
+                except FatalLLMError:
+                    raise
                 except Exception as exc:
                     self._safe_print(
-                        f"      ❌ Google Search failed for '{task['focus'][:20]}...': {exc}"
+                        f"      ❌ Search failed for '{task['focus'][:20]}...': {exc}"
                     )
 
         self._safe_print(
-            f"   📊 Phase 1b: Semantic Scholar Enrichment (Rate-limited, sequential)..."
+            f"   📊 Phase 1b: Verifying {len(all_candidates_with_tasks)} candidates"
+            " (rate-limited, sequential)..."
         )
-        import time
 
         for item in all_candidates_with_tasks:
-            # wait 1s per query to avoid SS rate limits!
-            time.sleep(1.0)
             self._enrich_and_register_paper(
                 item["cand"], item["task"], registry, cutoff_date
             )
@@ -302,7 +332,7 @@ class HybridLiteratureAgent:
 
         return outline
 
-    def _process_search_task_google(self, task, outline, cutoff_date) -> list:
+    def _process_search_task(self, task, outline, cutoff_date) -> list:
         if task.get("search_type") == "targeted":
             self._safe_print(
                 f"   🎯 Targeted Search [{task['section']}]: '{task['focus']}'"
@@ -312,21 +342,28 @@ class HybridLiteratureAgent:
                 f"   🔎 Exploration [{task['section']}]: '{task['focus']}'"
             )
 
-        retry_count = 0
-        while retry_count < 3:
-            try:
-                candidates = self._discover_candidates(task, outline, cutoff_date)
-                if candidates:
-                    return candidates
-                retry_count += 1
-            except Exception as e:
-                retry_count += 1
-        return []
+        if self.search_backend == "google":
+            for _ in range(2):
+                try:
+                    candidates = self._discover_candidates(task, outline, cutoff_date)
+                    if candidates:
+                        return candidates
+                except Exception as e:
+                    # E.g. a free Gemini key has no quota for Google Search.
+                    self._safe_print(f"      ⚠️ Google Search failed: {str(e)[:200]}")
+                    break
+            self._safe_print("      -> Searching scholarly indexes instead.")
+        return self._discover_candidates_scholar(task, outline, cutoff_date)
 
     def _enrich_and_register_paper(self, cand, task, registry, cutoff_date):
-        cand_title = getattr(cand, "title", None) or cand.get("title")
-        cand_year = getattr(cand, "year", None) or cand.get("year")
-        cand_reason = getattr(cand, "reason", None) or cand.get("reason", "")
+        if not isinstance(cand, dict) or not cand.get("title"):
+            return
+        cand_title = str(cand["title"])
+        cand_reason = str(cand.get("reason") or "")
+        try:
+            cand_year = int(cand.get("year"))
+        except (TypeError, ValueError):
+            cand_year = None
 
         norm_title = self._normalize_title(cand_title)
 
@@ -335,7 +372,10 @@ class HybridLiteratureAgent:
                 return
 
         try:
-            s2_data = s2_title_search(cand_title, cand_year, cutoff_date)
+            # A paper that came out of a search is already known to be real.
+            s2_data = self.search_results.get(norm_title) or find_paper(
+                cand_title, cand_year, cutoff_date
+            )
 
             if s2_data:
                 if not self._is_paper_allowed(s2_data, cutoff_date):
@@ -360,7 +400,7 @@ class HybridLiteratureAgent:
                     title=s2_data["title"],
                     authors=authors_list,
                     venue=s2_data.get("venue") or "arXiv",
-                    year=s2_data.get("year") or cand_year,
+                    year=s2_data.get("year") or cand_year or 0,
                     abstract=abstract_text,
                     citation_count=s2_data.get("citationCount") or 0,
                     found_in_section=task["section"],
@@ -380,7 +420,7 @@ class HybridLiteratureAgent:
                             f"      -> 📚 Added enriched paper: {full_obj.title}"
                         )
         except Exception as e:
-            pass
+            self._safe_print(f"      ⚠️ Could not add '{cand_title[:60]}': {e}")
 
     def _is_paper_allowed(self, s2_data: Dict, cutoff_date_str: str) -> bool:
         if not cutoff_date_str:
@@ -461,18 +501,155 @@ class HybridLiteratureAgent:
             {DiscoveryResult.model_json_schema()}
             """
 
-        response_dict = call_gemini_with_contents(
-            model_name="gemini-3-flash-preview",
-            contents=[prompt],
+        response_dict = call_llm_with_contents(
+            contents=prompt,
+            model_name=self.search_model_name,
             generation_configs={
-                "tools": [self.google_search_tool],
+                "google_search": True,
                 "temperature": 0.1 if task.get("search_type") == "targeted" else 0.4,
             },
+            max_retries=2,
         )
+        return self._candidates(response_dict["parsed_response"])
 
-        if response_dict["parsed_response"]:
-            return response_dict["parsed_response"].get("candidates", [])
-        return []
+    @staticmethod
+    def _candidates(parsed) -> list:
+        if isinstance(parsed, dict):
+            parsed = parsed.get("candidates", [])
+        return [c for c in parsed if isinstance(c, dict)] if isinstance(parsed, list) else []
+
+    # --- Finding papers without Google Search -------------------------------------
+
+    def _plan_queries(self, tasks: List[Dict]):
+        """Turns the outline's instructions into keywords that a search engine understands."""
+        for start in range(0, len(tasks), 25):
+            batch = tasks[start : start + 25]
+            listing = "\n".join(f"{i}. {t['focus']}" for i, t in enumerate(batch))
+            prompt = f"""Each numbered line below describes academic papers to find.
+Write one keyword query for each, for a search engine of research papers such as arXiv.
+
+- Use 2 to 5 technical keywords. No filler such as "survey", "papers" or "recent", no years.
+- If a line names one specific paper, method, dataset, metric or tool, use the exact title of
+  the paper that introduced it if you are sure of it, and otherwise the name and its field.
+
+{listing}
+
+Return JSON only, with one entry for every number:
+```json
+{{"0": "keywords for line 0", "1": "keywords for line 1"}}
+```"""
+            queries = {}
+            try:
+                queries = call_llm_with_contents(
+                    contents=prompt,
+                    model_name=self.search_model_name,
+                    result_parsing_func=parse_json_results,
+                    generation_configs={"temperature": 0.1},
+                    max_retries=2,
+                )["parsed_response"]
+            except FatalLLMError:
+                raise
+            except Exception as e:
+                self._safe_print(f"      ⚠️ Could not plan queries: {str(e)[:200]}")
+            if isinstance(queries, list):
+                queries = {str(i): q for i, q in enumerate(queries)}
+            for i, task in enumerate(batch):
+                query = queries.get(str(i)) if isinstance(queries, dict) else None
+                task["query"] = query if isinstance(query, str) and query else task["focus"]
+
+    def _discover_candidates_scholar(self, task, outline, cutoff_date) -> list:
+        """Searches scholarly indexes, then has the model choose what is relevant."""
+        targeted = task.get("search_type") == "targeted"
+        found = search_papers(
+            task.get("query") or task["focus"], limit=8 if targeted else 15,
+            cutoff_date=cutoff_date,
+        )  # fmt: skip
+        with self.registry_lock:
+            for paper in found:
+                self.search_results.setdefault(normalize_title(paper["title"]), paper)
+
+        listing = "\n".join(
+            f"[{i}] {p['title']} ({p.get('year')}), cited {p.get('citationCount') or 0} times\n"
+            f"    {p['abstract'][:300]}"
+            for i, p in enumerate(found)
+        )
+        if targeted:
+            goal = (
+                f'Identify the one paper described by this hint: "{task["focus"]}".\n'
+                "If the hint is about a dataset, model, metric or tool, choose the paper that"
+                " originally introduced it. Choose at most 1 paper."
+            )
+        else:
+            problem = (
+                outline.get("intro_related_work_plan", {})
+                .get("introduction_strategy", {})
+                .get("problem_gap_hypothesis", "N/A")
+            )
+            goal = (
+                f"Choose up to 12 papers worth citing for this search task: {task['focus']}\n"
+                f"Broader project problem: {problem}\n"
+                "Choose only papers that are clearly relevant, influential ones first."
+            )
+        prompt = f"""{goal}
+
+CONTEXT: {task['context']}
+CUTOFF DATE: only papers published before {cutoff_date}.
+
+SEARCH RESULTS:
+{listing or "(none)"}
+
+Choose from the search results by number. If an important paper is missing from them, you
+may name it under "others", but only if you are certain that it exists: give its exact title.
+
+Return JSON only:
+```json
+{{"chosen": [{{"number": 0, "reason": "why it is relevant"}}],
+ "others": [{{"title": "exact title", "year": 2017, "reason": "why it is relevant"}}]}}
+```"""
+        parsed = call_llm_with_contents(
+            contents=prompt,
+            model_name=self.search_model_name,
+            result_parsing_func=parse_json_results,
+            generation_configs={"temperature": 0.1 if targeted else 0.4},
+            max_retries=2,
+        )["parsed_response"]
+        if not isinstance(parsed, dict):
+            return []
+
+        candidates = []
+        chosen = parsed.get("chosen")
+        for item in chosen if isinstance(chosen, list) else []:
+            number = item.get("number") if isinstance(item, dict) else item
+            try:
+                paper = found[int(number)] if int(number) >= 0 else None
+            except (TypeError, ValueError, IndexError):
+                continue
+            if paper:
+                reason = item.get("reason", "") if isinstance(item, dict) else ""
+                candidates.append(
+                    {"title": paper["title"], "year": paper.get("year"), "reason": reason}
+                )
+        if not (targeted and candidates):
+            candidates += self._candidates(parsed.get("others"))[: 1 if targeted else 5]
+        return candidates
+
+    def _limit_papers(self, registry: Dict[str, PaperData]):
+        """Drops the least cited papers if there are more than max_papers.
+
+        Must-have papers (named in the outline's section plan) are dropped last.
+        """
+        if not self.max_papers or len(registry) <= self.max_papers:
+            return
+
+        def importance(item):
+            section = item[1].found_in_section
+            exploratory = section == "Introduction" or section.startswith("Related Work")
+            return (not exploratory, item[1].citation_count)
+
+        keep = sorted(registry.items(), key=importance, reverse=True)[: self.max_papers]
+        self._safe_print(f"    -> Keeping {len(keep)} of {len(registry)} papers.")
+        registry.clear()
+        registry.update(keep)
 
     def _synthesize_content(self, outline, papers: List[PaperData], cutoff_date: str):
         paper_keys = [p.citation_key for p in papers]
@@ -496,11 +673,11 @@ class HybridLiteratureAgent:
         )
 
         user_prompt = "Generate the LaTeX for Introduction and Related Work sections."
-        response_dict = call_gemini_with_contents(
+        response_dict = call_llm_with_contents(
             model_name=self.model_name,
             contents=[user_prompt, json.dumps(context_payload)],
             generation_configs={"system_instruction": writer_system_prompt},
-            result_parsing_func=parse_gemini_latex_results,
+            result_parsing_func=parse_latex_document,
         )
         return response_dict["parsed_response"]
 
@@ -604,4 +781,4 @@ class HybridLiteratureAgent:
         return loaded
 
     def _normalize_title(self, title):
-        return re.sub(r"[^a-z0-9]", "", title.lower())
+        return normalize_title(title)

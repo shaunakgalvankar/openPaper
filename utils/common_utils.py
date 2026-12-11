@@ -12,7 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# Modified from the original PaperOrchestra to work with any model provider.
+
 import datetime
+import json
 import os
 import os.path as osp
 
@@ -48,7 +51,7 @@ def load_md_file(md_file_path: str):
         )
         return None
 
-    with open(md_file_path, "r") as f:
+    with open(md_file_path, "r", encoding="utf-8") as f:
         prompt_content = f.read()
 
     return prompt_content
@@ -68,3 +71,28 @@ def get_image_mime_type(image_path: str, default: str = "image/png") -> str:
     """Returns the MIME type for an image based on its file extension, with a customizable default type."""
     extension = osp.splitext(image_path)[1].lower()
     return _IMAGE_EXTENSION_MIME_TYPES.get(extension, default)
+
+
+def describe_provided_figures(figures_dir: str):
+    """Writes figures/info.json, which is how the writer learns about the user's figures.
+
+    An info.json that the user wrote is kept. Otherwise each caption comes from a text
+    file with the figure's name (fig1.png -> fig1.txt), or else from the name itself.
+    """
+    info_path = osp.join(figures_dir, "info.json")
+    if not osp.isdir(figures_dir) or osp.exists(info_path):
+        return
+    figures = []
+    for name in sorted(os.listdir(figures_dir)):
+        stem, extension = osp.splitext(name)
+        if extension.lower() not in (".png", ".jpg", ".jpeg", ".pdf"):
+            continue
+        caption = stem.replace("_", " ").replace("-", " ")
+        caption_path = osp.join(figures_dir, f"{stem}.txt")
+        if osp.exists(caption_path):
+            with open(caption_path, "r", encoding="utf-8") as f:
+                caption = f.read().strip()
+        figures.append({"name": name, "caption": caption})
+    if figures:
+        with open(info_path, "w", encoding="utf-8") as f:
+            json.dump(figures, f, indent=4)

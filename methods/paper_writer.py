@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# Modified from the original PaperOrchestra to work with any model provider.
+
 import os
 import os.path as osp
 import shutil
@@ -25,7 +27,9 @@ from methods.agents.literature_review_agent import HybridLiteratureAgent
 from methods.agents.section_writing_agent import SectionWritingAgent
 from methods.agents.content_refinement_agent import ContentRefinementAgent
 
+from utils.llm import FatalLLMError
 from utils.common_utils import (
+    describe_provided_figures,
     create_log_folder,
 )
 
@@ -35,9 +39,14 @@ def write_single_paper(
     latex_template_dir,
     idea_filename="idea_dense.md",
     experimental_log_filename="experimental_log.md",
-    writer_model_name: str = "gemini-3.1-pro-preview",
-    reflection_model_name: str = "gemini-3.1-pro-preview",
+    writer_model_name: str = None,
+    reflection_model_name: str = None,
     research_cutoff: str = "2024-11",
+    search_model_name: str = None,
+    search_backend: str = "auto",
+    max_papers: int = None,
+    max_refinement_rounds: int = 3,
+    num_reviews: int = 3,
 ):
     latex_writeup_dir = osp.join(base_dir, "latex_writeup")
     pdf_file = osp.join(base_dir, "final_paper.pdf")
@@ -54,6 +63,7 @@ def write_single_paper(
     if osp.exists(old_figure_dir):
         shutil.copytree(old_figure_dir, new_figure_dir, dirs_exist_ok=True)
     figures_dir = new_figure_dir
+    describe_provided_figures(figures_dir)
 
     max_n_tries = 3
     cur_try = 0
@@ -113,6 +123,9 @@ def write_single_paper(
                 output_dir=literature_agent_output_dir,
                 model_name=writer_model_name,
                 max_workers=3,
+                search_model_name=search_model_name,
+                search_backend=search_backend,
+                max_papers=max_papers,
             )
             literature_agent.run(
                 outline_path=outline_file_path,
@@ -169,7 +182,8 @@ def write_single_paper(
                 citation_map_path=citation_map_path,
                 guidelines_path=guidelines_path,
                 model_name=reflection_model_name,
-                max_reflections=3,
+                max_reflections=max_refinement_rounds,
+                num_reviews=num_reviews,
                 work_dir=content_refinement_workdir,
             )
             content_refinment_agent_output_pdf_path = content_refinement_agent.run(
@@ -188,6 +202,11 @@ def write_single_paper(
 
             succeed = True
             return True
+
+        except FatalLLMError as e:
+            # Trying again cannot help (bad key, unknown model, no credit...).
+            print(f"\n❌ {e}\n")
+            return False
 
         except Exception:
             print(f"[Try {cur_try+1}/{max_n_tries}] EXCEPTION in perform_writeup:")
@@ -366,7 +385,7 @@ def run_batch_writeup(
     date_str: str = "",
     idea_filename: str = "idea_sparse.md",
     experimental_log_filename: str = "experimental_log.md",
-    writer_model_name: str = "gemini-3.1-pro-preview",
+    writer_model_name: str = None,
     research_cutoff: str = "2024-11",
     n_papers=-1,
     max_workers=4,

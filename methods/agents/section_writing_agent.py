@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# Modified from the original PaperOrchestra to work with any model provider.
+
 """
 This agent takes in a latex file with partially filled sections and fills in the missing sections.
 
@@ -33,7 +35,7 @@ import json
 from typing import List, Dict
 
 from methods.prompts.section_writing_agent import section_writing_agent_prompt
-from utils.gemini_utils import parse_gemini_latex_results
+from utils.llm import parse_latex_document
 from utils.llm_backend_utils import call_llm_with_images
 
 import json
@@ -50,7 +52,7 @@ class SectionWritingAgent:
         citation_map_path: str,
         figures_info_path: str,
         guidelines_path: str,
-        model_name: str = "gemini-3.1-pro-preview",
+        model_name: str = None,
     ):
 
         self.model_name = model_name
@@ -90,12 +92,7 @@ class SectionWritingAgent:
         context = "### AVAILABLE FIGURES LIST\n"
         for idx, fig in enumerate(figures_info, 1):
             name = fig.get("name", f"figure_{idx}.jpg")
-            if (
-                name
-                and not name.endswith(".png")
-                and not name.endswith(".jpg")
-                and not name.endswith(".pdf")
-            ):
+            if name and not name.lower().endswith((".png", ".jpg", ".jpeg", ".pdf")):
                 name += ".png"
             caption = fig.get("caption", "No caption provided.")
 
@@ -149,14 +146,10 @@ class SectionWritingAgent:
                 for fig in figures_info:
                     name = fig.get("name", "")
                     if name:
-                        if (
-                            not name.endswith(".png")
-                            and not name.endswith(".jpg")
-                            and not name.endswith(".pdf")
-                        ):
+                        if not name.lower().endswith((".png", ".jpg", ".jpeg", ".pdf")):
                             name += ".png"
                         img_path = os.path.join(figures_dir, name)
-                        if os.path.exists(img_path) and not name.endswith(
+                        if os.path.exists(img_path) and not name.lower().endswith(
                             ".pdf"
                         ):  # We can only pass raster images, not PDFs, to Vertex Vision
                             image_paths.append(img_path)
@@ -206,7 +199,7 @@ Here are the input materials for the paper.
                 "temperature": 0.7,
             },
             model_name=self.model_name,
-            result_parsing_func=parse_gemini_latex_results,
+            result_parsing_func=parse_latex_document,
             check_parsed_response_not_none=True,
         )
         cleaned_latex = response_dict["parsed_response"]

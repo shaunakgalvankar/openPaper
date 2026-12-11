@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# Modified from the original PaperOrchestra to work with any model provider.
+
 import streamlit as st
 import os
 import json
@@ -37,10 +39,11 @@ from frontend_utils import send_notification_email
 
 load_dotenv()
 
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+BASE_DIRECTORY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.append(BASE_DIRECTORY)
 
-from methods.paper_writer import write_single_paper
-from utils.pdf_utils import pdf_to_grid_images
+from utils.llm import providers as llm_providers
+from utils.llm.health import check_model
 
 st.set_page_config(
     page_title="Paper Orchestra - AI Paper Writer",
@@ -142,10 +145,38 @@ def render_sidebar():
         except Exception as exception_object:
             st.sidebar.error(f"Error loading example: {exception_object}")
 
-    models = ["gemini-3.1-pro-preview", "gemini-3-flash-preview"]
+    try:
+        default_model = llm_providers.default_model()
+    except ValueError:
+        default_model = ""
+    models = [default_model] if default_model else []
+    models += [
+        f"{provider.name}/{provider.default_model}"
+        for provider in llm_providers.autodetected()
+        if provider.default_model
+    ]
+    other = "Another model..."
+    options = list(dict.fromkeys(models)) + [other]
     selected_model = st.sidebar.selectbox(
-        "Select Model", models, disabled=st.session_state.locked
+        "Select Model", options, disabled=st.session_state.locked
     )
+    if selected_model == other:
+        selected_model = st.sidebar.text_input(
+            "Model (provider/model)",
+            placeholder="ollama/qwen3.6 or anthropic/claude-opus-5-5",
+            key="custom_model",
+            disabled=st.session_state.locked,
+        ).strip()
+        st.sidebar.caption(
+            "API keys are read from the .env file. To set one up, run "
+            "`python orchestra.py setup`."
+        )
+    if st.sidebar.button(
+        "Test Model", disabled=st.session_state.locked or not selected_model
+    ):
+        with st.sidebar, st.spinner("Asking the model for a reply..."):
+            result = check_model(selected_model, retries=1)
+        (st.sidebar.success if result.ok else st.sidebar.error)(result.message)
 
     templates = ["cvpr2025", "iclr2025"]
     selected_template = st.sidebar.selectbox(
@@ -160,10 +191,7 @@ def render_sidebar():
         disabled=st.session_state.locked,
     )
 
-    st.sidebar.markdown(
-        "Your Email (for notification) <span style='color:red'>*</span>",
-        unsafe_allow_html=True,
-    )
+    st.sidebar.markdown("Your Email (optional, for notification)")
     email_input = st.sidebar.text_input(
         "Email",
         key="email_input",
@@ -308,10 +336,10 @@ def handle_live_execution(
             if (
                 not st.session_state.get("saved_idea")
                 or not st.session_state.get("saved_log")
-                or not st.session_state.get("email_input")
+                or not selected_model
             ):
                 st.session_state.error_message = (
-                    "❌ Please fill in all required fields (Idea, Log, and Email)."
+                    "❌ Please fill in all required fields (Idea, Log, and Model)."
                 )
                 st.session_state.running = False
                 st.session_state.locked = False
@@ -321,11 +349,13 @@ def handle_live_execution(
                 st.rerun()
             st.session_state.thread_started = True
 
-            base_directory = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-            parent_directory = os.path.dirname(base_directory)
+            base_directory = BASE_DIRECTORY
+            output_directory = os.environ.get(
+                "PAPER_OUTPUT_DIR", os.path.join(base_directory, "paper_output")
+            )
             timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
             run_directory = os.path.join(
-                parent_directory, "demo_logs", f"paper_orchestra_run_{timestamp}"
+                output_directory, f"paper_orchestra_run_{timestamp}"
             )
             st.session_state.run_directory = run_directory
             raw_materials_directory = os.path.join(run_directory, "raw_materials")
@@ -361,8 +391,6 @@ def handle_live_execution(
                         "True",
                         "--plotting_model_name",
                         selected_model,
-                        "--image_model_name",
-                        "gemini-3-pro-image-preview",
                     ]
                 )
 
@@ -376,11 +404,14 @@ def handle_live_execution(
                 figures_list,
             ):
                 try:
-                    libc = ctypes.CDLL(None)
-                    process_set_parent_death_signal = 1
+                    # Stops the run if the app dies. Only Linux can do this.
+                    set_death_signal = None
+                    if sys.platform.startswith("linux"):
+                        libc = ctypes.CDLL(None)
+                        process_set_parent_death_signal = 1
 
-                    def set_death_signal():
-                        libc.prctl(process_set_parent_death_signal, signal.SIGKILL)
+                        def set_death_signal():
+                            libc.prctl(process_set_parent_death_signal, signal.SIGKILL)
 
                     os.makedirs(run_directory, exist_ok=True)
                     raw_materials_directory = os.path.join(
@@ -402,8 +433,27 @@ def handle_live_execution(
                     ) as file_object:
                         file_object.write(log_content)
 
+                    # The captions, which is how the writer learns about the figures.
+                    if figures_list:
+                        with open(
+                            os.path.join(figures_directory, "info.json"), "w"
+                        ) as file_object:
+                            json.dump(
+                                [
+                                    {
+                                        "name": os.path.basename(figure["name"]),
+                                        "caption": figure["caption"],
+                                    }
+                                    for figure in figures_list
+                                ],
+                                file_object,
+                                indent=4,
+                            )
+
                     for figure in figures_list:
-                        figure_path = os.path.join(figures_directory, figure["name"])
+                        figure_path = os.path.join(
+                            figures_directory, os.path.basename(figure["name"])
+                        )
                         if isinstance(figure["file"], str):
                             shutil.copy(figure["file"], figure_path)
                         else:
@@ -718,7 +768,7 @@ if not st.session_state.get("hide_inputs"):
 else:
     if st.session_state.get("running") or st.session_state.get("thread_started"):
         st.info(
-            "🚀 Paper generation in progress! This may take 35-45 minutes. Please do not close this tab."
+            "🚀 Paper generation in progress! This takes about 40 minutes with a fast API, and can take hours with a local model. Please do not close this tab."
         )
     elif (
         not st.session_state.get("running")

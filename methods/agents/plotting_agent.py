@@ -12,7 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# Modified from the original PaperOrchestra to work with any model provider.
+
 import os
+import re
 import json
 import base64
 import concurrent.futures
@@ -28,19 +31,26 @@ from utils.paper_banana_utils import (
 )
 
 
+ASPECT_RATIOS = (
+    "1:1", "1:4", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9",
+)  # fmt: skip
+
+
 def process_single_figure(
     fig_plan,
     raw_materials_dir,
-    model_name="gemini-3.1-pro-preview",
-    image_model_name="gemini-3-pro-image-preview",
+    model_name=None,
+    image_model_name="code",
     max_critic_rounds=3,
 ):
     print(f"Processing figure: {fig_plan.get('figure_id', 'Unknown')}")
     title = fig_plan.get("title", "")
-    plot_type = fig_plan.get("plot_type", "").lower()
-    data_source_str = fig_plan.get("data_source", "").lower()
+    plot_type = str(fig_plan.get("plot_type", "")).lower()
+    data_source_str = str(fig_plan.get("data_source", "")).lower()
     objective = fig_plan.get("objective", "")
-    aspect_ratio = fig_plan.get("aspect_ratio", "16:9")
+    aspect_ratio = str(fig_plan.get("aspect_ratio", "16:9"))
+    if aspect_ratio not in ASPECT_RATIOS:
+        aspect_ratio = "16:9"
 
     if plot_type not in ["plot", "diagram"]:
         task_name = "plot" if "chart" in plot_type or "plot" in plot_type else "diagram"
@@ -142,7 +152,7 @@ def process_single_figure(
                 }
             )
 
-            if suggestions.strip() == "No changes needed.":
+            if suggestions.strip().lower().startswith("no changes needed"):
                 print(
                     f"[{fig_plan.get('figure_id', 'Unknown')}] Critic round {round_idx + 1}: No changes needed. Finishing refinement."
                 )
@@ -204,10 +214,12 @@ def process_single_figure(
 class PlottingAgent:
     def __init__(
         self,
-        model_name: str = "gemini-3.1-pro-preview",
-        image_model_name: str = "gemini-3-pro-image-preview",
+        model_name: str = None,
+        image_model_name: str = "code",
         max_critic_rounds: int = 3,
+        max_figures: int = None,
     ):
+        self.max_figures = max_figures
         self.model_name = model_name
         self.image_model_name = image_model_name
         self.max_critic_rounds = max_critic_rounds
@@ -221,7 +233,7 @@ class PlottingAgent:
         with open(outline_json_path, "r", encoding="utf-8") as f:
             outline_data = json.load(f)
 
-        plotting_plan = outline_data.get("plotting_plan", [])
+        plotting_plan = outline_data.get("plotting_plan", [])[: self.max_figures]
 
         results = []
         with concurrent.futures.ThreadPoolExecutor(max_workers=5) as executor:
@@ -255,7 +267,7 @@ class PlottingAgent:
 
             for res in results:
                 if res.get("base64_img"):
-                    fig_id_clean = res["figure_id"].replace(" ", "_").lower()
+                    fig_id_clean = re.sub(r"[^a-z0-9_-]", "_", res["figure_id"].lower())
                     img_path = os.path.join(figures_dir, f"{fig_id_clean}.jpg")
                     try:
                         with open(img_path, "wb") as fh:
