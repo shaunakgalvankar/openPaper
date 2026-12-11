@@ -41,6 +41,7 @@ The `-cn` names are for accounts on the mainland-China sites.
 | llama.cpp (`llama-server`) | `llamacpp` | `http://localhost:8080/v1` |
 | vLLM | `vllm` | `http://localhost:8000/v1` |
 | SGLang | `sglang` | `http://localhost:30000/v1` |
+| TensorRT-LLM (`trtllm-serve`) | `tensorrt` | `http://localhost:8000/v1` |
 | Anything OpenAI-compatible | `custom/model` | `LLM_BASE_URL` |
 
 Without a model name, the server is asked what it serves. If the server is on another machine,
@@ -54,8 +55,15 @@ opens it to your network too.
 **Give the model enough context.** The section writer reads your notes, the conference
 guidelines and the abstract of every cited paper, and writes a whole paper: plan on 32K tokens
 at least, 64K to be comfortable. Ollama cuts long prompts without an error, so set
-`OLLAMA_NUM_CTX`. For llama.cpp use `-c 65536`, for vLLM `--max-model-len 65536`. If memory is
-short, cite fewer papers with `--max_papers 20`.
+`OLLAMA_NUM_CTX`. If memory is short, use 32768 below and cite fewer papers with
+`--max_papers 20`.
+
+```bash
+vllm serve MODEL --max-model-len 65536
+python -m sglang.launch_server --model-path MODEL --context-length 65536
+trtllm-serve MODEL --max_seq_len 65536 --max_num_tokens 65536   # without the second, 8192
+llama-server -m MODEL.gguf -c 65536
+```
 
 **Thinking models are slow.** A local model that thinks before it answers can take minutes for
 each of the 100 or so calls. `OLLAMA_THINK=false` turns it off; for other servers, use the

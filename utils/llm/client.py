@@ -155,6 +155,11 @@ def _fatal_reason(error: Exception, ref: ModelRef) -> Optional[str]:
             f"{ref.provider.label} does not know the model '{ref.model}'. Run `python "
             f"orchestra.py models {ref.provider.name}` to list its models. ({brief})"
         )
+    if status == 400 and "max_num_tokens" in text:
+        return (
+            "TensorRT-LLM only takes prompts up to its --max_num_tokens, which is 8192 unless"
+            f" you raise it. Restart it with `trtllm-serve ... --max_num_tokens 32768`. ({brief})"
+        )
     if status in (400, 413, 422) and re.search(_CONTEXT, text):
         return (
             f"The prompt is too long for {ref}. Use a model with a larger context, or "

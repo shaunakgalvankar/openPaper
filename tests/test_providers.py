@@ -20,6 +20,7 @@ from utils.llm import providers as P
         ("kimi-k3", "kimi/kimi-k3"),
         ("glm-5.4", "glm/glm-5.4"),
         ("vllm", "vllm/"),  # ask the server
+        ("trtllm", "tensorrt/"),
     ],
 )
 def test_resolve(spec, expected):

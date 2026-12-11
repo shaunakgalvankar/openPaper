@@ -2,7 +2,7 @@
 
 Turn your research notes and experiment logs into a LaTeX paper, with **the model you already
 pay for or run yourself**: Claude, GPT, Gemini, Grok, DeepSeek, Qwen, Kimi, GLM, MiniMax,
-OpenRouter, or a local model on Ollama, vLLM, SGLang, llama.cpp or LM Studio.
+OpenRouter, or a local model on Ollama, vLLM, SGLang, TensorRT-LLM, llama.cpp or LM Studio.
 
 > **openPaper is a fork of [PaperOrchestra](https://github.com/google-research/paper-orchestra)
 > by Yiwen Song, Yale Song, Tomas Pfister and Jinsung Yoon (Google Cloud AI Research).**
@@ -75,7 +75,7 @@ them.
 | GLM | `glm/glm-5.4` | `ZAI_API_KEY` |
 | OpenRouter | `openrouter/any/model` | `OPENROUTER_API_KEY` |
 | Ollama | `ollama/qwen3.6` | none |
-| vLLM, llama.cpp, LM Studio | `vllm`, `llamacpp`, `lmstudio` | none |
+| vLLM, SGLang, TensorRT-LLM, llama.cpp, LM Studio | `vllm`, `sglang`, `tensorrt`, `llamacpp`, `lmstudio` | none |
 | Any other OpenAI-compatible server | `custom/model` | `LLM_BASE_URL` |
 
 Check that it works before you start:

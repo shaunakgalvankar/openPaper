@@ -185,6 +185,7 @@ def test_big_images_are_shrunk_and_typed_correctly(vllm):
         (402, "pay up", "out of credit"),
         (429, "insufficient_quota", "out of credit"),
         (400, "maximum context length is 8192 tokens", "too long"),
+        (400, "The prompt length (12946) should not exceed max_num_tokens (8192)", "trtllm-serve"),
     ],
 )
 def test_hopeless_errors_stop_at_once(vllm, status, message, expected):
